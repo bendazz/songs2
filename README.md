@@ -47,7 +47,10 @@ The script is polite to the MusicBrainz API and sleeps briefly between requests;
 
 ## Web visualization
 
-An interactive, client-side visualization lets you search a song and see its percentage of prior plays over time.
+An interactive, client-side visualization lets you search a song and see either:
+
+- Percentage of prior plays over time (line chart)
+- A "spike" plot (rug-style) showing every date the selected song was played
 
 - Data source: `data/springsteen_date_song_play_matrix.csv`
 - Web data: `web/data/song_pct.json` (generated)
@@ -62,9 +65,10 @@ python3 -m http.server 8000                         # then visit http://localhos
 ```
 
 Notes:
-- The chart shows a blue line for % of dates the song had been played prior to each date (no point markers; hover for values).
- - You can now compare two songs: use the top input for Song A and the second input for Song B; both series will be plotted together.
- - Search is fuzzy (powered by Fuse.js). Use arrow keys + Enter to select a suggestion.
+- Use the Plot Type selector to switch between Percentage Line and Spike Dates modes.
+- Percentage Line mode: shows a blue line for % of dates the song had been played prior to each date (no point markers; hover for values). You may also enter a second song to compare, and optionally show peer songs (same release date) by checking the peers box.
+- Spike Dates mode: shows thin vertical bars at every date the selected song was played. Comparison song and peers are disabled/ignored in this mode for clarity.
+- Search is fuzzy (powered by Fuse.js). Use arrow keys + Enter to select a suggestion.
 
 ## Next ideas
 - Optional cross-check against Wikipedia for album release dates and track counts; flag discrepancies.

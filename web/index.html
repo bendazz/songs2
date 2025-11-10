@@ -34,6 +34,28 @@
         <input id="peers" type="checkbox" style="transform:scale(1.05)" />
         <span>Plot peers (same release date for Song A)</span>
       </label>
+      <label style="display:flex;align-items:center;gap:.4rem;color:#cbd5e1;font-size:.9rem;">
+        <span>Plot type</span>
+        <select id="plotType" style="background:#0b1220;color:#e5e7eb;border:1px solid #334155;border-radius:6px;padding:.3rem .5rem;">
+          <option value="pct" selected>Percentage line</option>
+          <option value="first">First derivative (rate)</option>
+          <option value="second">Second derivative (acceleration)</option>
+          <option value="spikes">Spike dates</option>
+        </select>
+      </label>
+      <label style="display:flex;align-items:center;gap:.4rem;color:#cbd5e1;font-size:.9rem;">
+        <span>Smoothing</span>
+        <select id="smooth" style="background:#0b1220;color:#e5e7eb;border:1px solid #334155;border-radius:6px;padding:.3rem .5rem;">
+          <option value="0" selected>Off</option>
+          <option value="5">5-pt</option>
+          <option value="9">9-pt</option>
+          <option value="15">15-pt</option>
+          <option value="31">31-pt</option>
+          <option value="61">61-pt</option>
+          <option value="101">101-pt</option>
+          <option value="auto">Auto (long-term)</option>
+        </select>
+      </label>
     </div>
 
     <div class="chart-wrap">
@@ -65,6 +87,7 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3"></script>
   <script src="https://cdn.jsdelivr.net/npm/fuse.js@7.0.0"></script>
   <script src="script.js"></script>
 </body>

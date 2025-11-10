@@ -1,4 +1,5 @@
 let chart, fuse, songsIndex = [];
+let globalDateMin = null, globalDateMax = null; // dataset-wide bounds
 const els = {
   search: document.getElementById('search'),
   suggestions: document.getElementById('suggestions'),
@@ -22,9 +23,56 @@ async function loadData() {
   songsIndex = Object.keys(data).sort();
   fuse = new Fuse(songsIndex, { includeScore: false, threshold: 0.3 });
 
+  // Compute global date bounds across entire dataset
+  try {
+    let minStr = null, maxStr = null;
+    for (const arr of Object.values(data)) {
+      for (const r of arr) {
+        if (!r || !r.date) continue;
+        const d = r.date;
+        if (!minStr || d < minStr) minStr = d;
+        if (!maxStr || d > maxStr) maxStr = d;
+      }
+    }
+    globalDateMin = minStr ? new Date(minStr) : null;
+    globalDateMax = maxStr ? new Date(maxStr) : null;
+  } catch (_) {
+    globalDateMin = globalDateMax = null;
+  }
+
   // Wire both search boxes
   setupSearch(data, els.search, els.suggestions, (song) => { selectedSong1 = song; renderChart(selectedSong1 || songsIndex[0], data, selectedSong2, songMeta); setRaceHighlightSong(selectedSong1); });
   setupSearch(data, els.search2, els.suggestions2, (song) => { selectedSong2 = song; renderChart(selectedSong1 || songsIndex[0], data, selectedSong2, songMeta); });
+
+  // Wire peers toggle and plot type selector
+  const peersEl = document.getElementById('peers');
+  if (peersEl) {
+    peersEl.addEventListener('change', () => {
+      renderChart(selectedSong1 || songsIndex[0], data, selectedSong2, songMeta);
+    });
+  }
+  const plotTypeEl = document.getElementById('plotType');
+  const smoothEl = document.getElementById('smooth');
+  if (plotTypeEl) {
+    const updateSearch2Disabled = () => {
+      const isSpikes = plotTypeEl.value === 'spikes';
+      const s2 = document.getElementById('search2');
+      const sug2 = document.getElementById('suggestions2');
+      if (s2) s2.disabled = isSpikes; // spikes mode focuses on Song A only
+      if (isSpikes && sug2) sug2.innerHTML = '';
+    };
+    plotTypeEl.addEventListener('change', () => {
+      updateSearch2Disabled();
+      renderChart(selectedSong1 || songsIndex[0], data, selectedSong2, songMeta);
+    });
+    // initialize state on first load
+    updateSearch2Disabled();
+  }
+  if (smoothEl) {
+    smoothEl.addEventListener('change', () => {
+      renderChart(selectedSong1 || songsIndex[0], data, selectedSong2, songMeta);
+    });
+  }
 
   // Preload first song example
   // No preload: leave search blank and chart empty until user selects a song
@@ -65,90 +113,393 @@ function renderChart(song, data) {
   const song1 = song ? decodeURIComponent(song) : null;
   const song2 = (typeof arguments[2] === 'string' && arguments[2]) ? decodeURIComponent(arguments[2]) : null;
   const meta = (typeof arguments[3] === 'object') ? arguments[3] : {};
+  const plotTypeEl = document.getElementById('plotType');
+  const plotType = plotTypeEl ? plotTypeEl.value : 'pct';
+  const smoothEl = document.getElementById('smooth');
+    let smoothVal = smoothEl ? smoothEl.value : '0';
+    let smoothWin = 0;
+    if (smoothVal === 'auto') {
+      smoothWin = -1; // sentinel for auto sizing per series
+    } else {
+      smoothWin = parseInt(smoothVal || '0', 10) || 0;
+      if (smoothWin < 0) smoothWin = 0;
+      if (smoothWin > 1 && smoothWin % 2 === 0) smoothWin += 1; // enforce odd window for centering
+    }
 
   const rows1 = song1 ? (data[song1] || []).filter(r => r.date && typeof r.pct === 'number') : [];
   const rows2 = song2 ? (data[song2] || []).filter(r => r.date && typeof r.pct === 'number') : [];
-
-  // master date list = union of both date arrays
-  const dateSet = new Set();
-  rows1.forEach(r => dateSet.add(r.date));
-  rows2.forEach(r => dateSet.add(r.date));
-  const labels = Array.from(dateSet).sort();
-
-  const map1 = new Map(rows1.map(r => [r.date, r.pct]));
-  const map2 = new Map(rows2.map(r => [r.date, r.pct]));
-
-  const data1 = labels.map(d => (map1.has(d) ? map1.get(d) : null));
-  const data2 = labels.map(d => (map2.has(d) ? map2.get(d) : null));
-
   const ctx = document.getElementById('chart').getContext('2d');
   if (chart) chart.destroy();
-  const datasets = [];
 
-  // If peers checkbox is checked, find all songs that share release date with song1 and plot them faintly
-  const peersCheckbox = document.getElementById('peers');
-      if (peersCheckbox && peersCheckbox.checked && song1 && meta) {
-    const song1Release = meta[song1];
-    if (song1Release) {
-      // find peers
-        const peers = Object.keys(meta).filter(s => meta[s] === song1Release && s !== song1);
-        peers.forEach(p => {
-          const rowsP = (data[p] || []).filter(r => r.date && typeof r.pct === 'number');
-          const mapP = new Map(rowsP.map(r => [r.date, r.pct]));
-          const d = labels.map(d0 => (mapP.has(d0) ? mapP.get(d0) : null));
-          // stronger peer visibility: slightly darker, thicker line
-          datasets.push({ label: p, data: d, fill: false, borderColor: 'rgba(203,213,225,0.45)', backgroundColor: 'rgba(203,213,225,0.45)', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
-        });
-    }
-  }
+  if (plotType === 'spikes') {
+    // Spike plot: Song A only; ignore peers and Song B
+    // Use only dates where the song was actually played (played === 1)
+  const playedDates = song1 ? rows1.filter(r => (r.played === 1 || r.played === '1' || r.played === true || (r.played === undefined && r.pct > 0))).map(r => r.date) : [];
+    // Deduplicate and sort
+    const uniquePlayedDates = Array.from(new Set(playedDates)).sort();
+    const points = song1 ? uniquePlayedDates.map(d => ({ x: d, y: 1 })) : [];
 
-  if (song1) datasets.push({ label: song1, data: data1, fill: false, borderColor: '#60a5fa', backgroundColor: '#60a5fa', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
-  if (song2) datasets.push({ label: song2, data: data2, fill: false, borderColor: '#34d399', backgroundColor: '#34d399', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
-
-  // If no songs selected yet, render an empty chart with axes only
-  if (!song1 && !song2) {
     chart = new Chart(ctx, {
-      type: 'line',
-      data: { labels: [], datasets: [] },
+      type: 'bar',
+      data: {
+        datasets: song1 ? [
+          {
+            label: song1,
+            data: points,
+            backgroundColor: 'rgba(96,165,250,0.9)',
+            borderWidth: 0,
+            barThickness: 2,
+            maxBarThickness: 2,
+            borderSkipped: false
+          }
+        ] : []
+      },
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        parsing: true,
         scales: {
-          x: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', maxTicksLimit: 12 } },
-          y: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', callback: v => `${v}%` }, suggestedMin: 0, suggestedMax: 100 }
+          x: {
+            type: 'time',
+            time: { unit: 'year' },
+            min: globalDateMin || undefined,
+            max: globalDateMax || undefined,
+            grid: { color: 'rgba(148,163,184,.15)' },
+            ticks: { color: '#cbd5e1', maxTicksLimit: 12 }
+          },
+          y: { display: false, min: 0, max: 1 }
         },
-        plugins: { legend: { display: false } }
-      }
-    });
-    els.meta.innerHTML = '';
-    return;
-  }
-
-  chart = new Chart(ctx, {
-    type: 'line',
-    data: { labels, datasets },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        x: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', maxTicksLimit: 12 } },
-        y: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', callback: v => `${v}%` }, suggestedMin: 0, suggestedMax: 100 }
-      },
-      plugins: {
-        legend: { labels: { color: '#e5e7eb' } },
-        tooltip: {
-          callbacks: {
-            // Show dataset (song) name and value in tooltip
-            title: (items) => items && items.length ? items[0].label : '',
-            label: (context) => {
-              const val = (context.parsed && typeof context.parsed.y === 'number') ? context.parsed.y.toFixed(2) : '—';
-              return `${context.dataset.label}: ${val}%`;
+        plugins: {
+          legend: { labels: { color: '#e5e7eb' } },
+          tooltip: {
+            callbacks: {
+              title: (items) => items && items.length ? items[0].label : '',
+              label: () => 'Played'
             }
           }
         }
       }
+    });
+
+    // Meta summary: plays count only
+    const plays = points.length;
+    els.meta.innerHTML = song1 ? `<span class=\"badge\">Song A</span> ${song1} &nbsp; <span class=\"badge\">Plays</span> ${plays}` : '';
+  } else if (plotType === 'second') {
+    // Second derivative (acceleration) of percentage over time
+    const computeSecondDerivative = (rows) => {
+      if (!rows || rows.length < 3) return [];
+      const pts = rows.map(r => ({ t: new Date(r.date).getTime(), d: r.date, y: r.pct }));
+      const out = [];
+      for (let i = 1; i < pts.length - 1; i++) {
+        const t0 = pts[i-1].t, t1 = pts[i].t, t2 = pts[i+1].t;
+        const y0 = pts[i-1].y, y1 = pts[i].y, y2 = pts[i+1].y;
+        const h0 = (t1 - t0) / (1000*60*60*24);
+        const h1 = (t2 - t1) / (1000*60*60*24);
+        if (h0 <= 0 || h1 <= 0) continue;
+        const ypp = 2 * ( (y2 - y1)/h1 - (y1 - y0)/h0 ) / (h0 + h1);
+        out.push({ x: pts[i].d, y: ypp });
+      }
+      return out;
+    };
+
+    const smoothSeries = (arr, w) => {
+      if (!arr || !arr.length || w <= 1) return arr;
+      const half = Math.floor(w/2);
+      return arr.map((p, i) => {
+        const s = Math.max(0, i - half);
+        const e = Math.min(arr.length - 1, i + half);
+        let sum = 0, count = 0;
+        for (let j = s; j <= e; j++) {
+          const v = arr[j].y;
+          if (typeof v === 'number' && !Number.isNaN(v)) { sum += v; count++; }
+        }
+        return { x: p.x, y: count ? sum / count : p.y };
+      });
+    };
+
+      let data1Pts = computeSecondDerivative(rows1);
+      let data2Pts = computeSecondDerivative(rows2);
+      const resolveWindow = (arr) => {
+        if (smoothWin === -1) {
+          const target = Math.max(5, Math.floor(arr.length * 0.10));
+          return (target % 2 === 0) ? target + 1 : target;
+        }
+        return smoothWin;
+      };
+      const w1 = resolveWindow(data1Pts);
+      const w2 = resolveWindow(data2Pts);
+      if (w1 > 1) data1Pts = smoothSeries(data1Pts, w1);
+      if (w2 > 1) data2Pts = smoothSeries(data2Pts, w2);
+
+    const datasets = [];
+
+    // If peers checkbox is checked, add peers' second derivative lines (optional, consistent with pct mode)
+    const peersCheckbox = document.getElementById('peers');
+    if (peersCheckbox && peersCheckbox.checked && song1 && meta) {
+      const song1Release = meta[song1];
+      if (song1Release) {
+        const peers = Object.keys(meta).filter(s => meta[s] === song1Release && s !== song1);
+        peers.forEach(p => {
+          const rowsP = (data[p] || []).filter(r => r.date && typeof r.pct === 'number');
+          let pts = computeSecondDerivative(rowsP);
+          const wPeer = (smoothWin === -1) ? resolveWindow(pts) : smoothWin;
+          if (wPeer > 1) pts = smoothSeries(pts, wPeer);
+          datasets.push({ label: p, data: pts, fill: false, borderColor: 'rgba(203,213,225,0.35)', backgroundColor: 'rgba(203,213,225,0.35)', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
+        });
+      }
     }
-  });
+
+    if (song1) datasets.push({ label: `${song1} — 2nd deriv`, data: data1Pts, fill: false, borderColor: '#60a5fa', backgroundColor: '#60a5fa', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
+    if (song2) datasets.push({ label: `${song2} — 2nd deriv`, data: data2Pts, fill: false, borderColor: '#34d399', backgroundColor: '#34d399', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
+
+    // Empty chart with fixed axis
+    if (!song1 && !song2) {
+      chart = new Chart(ctx, {
+        type: 'line',
+        data: { datasets: [] },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: { type: 'time', time: { unit: 'year' }, min: globalDateMin || undefined, max: globalDateMax || undefined, grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', maxTicksLimit: 12 } },
+            y: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1' } }
+          },
+          plugins: { legend: { display: false } }
+        }
+      });
+      els.meta.innerHTML = '';
+      return;
+    }
+
+    chart = new Chart(ctx, {
+      type: 'line',
+      data: { datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { type: 'time', time: { unit: 'year' }, min: globalDateMin || undefined, max: globalDateMax || undefined, grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', maxTicksLimit: 12 } },
+          y: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1' } }
+        },
+        plugins: {
+          legend: { labels: { color: '#e5e7eb' } },
+          tooltip: {
+            callbacks: {
+              title: (items) => items && items.length ? items[0].label : '',
+              label: (context) => {
+                const val = (context.parsed && typeof context.parsed.y === 'number') ? context.parsed.y.toFixed(4) : '—';
+                return `${context.dataset.label}: ${val} pct/day²`;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    // Meta summary: avg absolute acceleration
+    const avgAbs = (arr) => {
+      const vals = arr.map(p=>p.y).filter(v=>v!==null && v!==undefined);
+      if (!vals.length) return '—';
+      const mean = vals.reduce((a,b)=>a+Math.abs(b),0)/vals.length;
+      return mean.toFixed(4);
+    };
+    let metaHtml = '';
+    if (song1) metaHtml += `<span class=\"badge\">Song A</span> ${song1} &nbsp; <span class=\"badge\">Avg |2nd deriv|</span> ${avgAbs(data1Pts)} pct/day²`;
+    if (song2) metaHtml += ` &nbsp; <span class=\"badge\">Song B</span> ${song2} &nbsp; <span class=\"badge\">Avg |2nd deriv|</span> ${avgAbs(data2Pts)} pct/day²`;
+    els.meta.innerHTML = metaHtml;
+  } else if (plotType === 'first') {
+    // First derivative (rate of change) of percentage over time
+    const dayMs = 1000*60*60*24;
+    const computeFirstDerivative = (rows) => {
+      if (!rows || rows.length < 2) return [];
+      const pts = rows.map(r => ({ t: new Date(r.date).getTime(), d: r.date, y: r.pct }));
+      const out = [];
+      for (let i = 0; i < pts.length; i++) {
+        let yprime = null;
+        if (i > 0 && i < pts.length - 1) {
+          const dt = (pts[i+1].t - pts[i-1].t) / dayMs;
+          if (dt > 0) yprime = (pts[i+1].y - pts[i-1].y) / dt;
+        } else if (i < pts.length - 1) {
+          const dt = (pts[i+1].t - pts[i].t) / dayMs;
+          if (dt > 0) yprime = (pts[i+1].y - pts[i].y) / dt;
+        } else if (i > 0) {
+          const dt = (pts[i].t - pts[i-1].t) / dayMs;
+          if (dt > 0) yprime = (pts[i].y - pts[i-1].y) / dt;
+        }
+        if (yprime !== null) out.push({ x: pts[i].d, y: yprime });
+      }
+      return out;
+    };
+
+    const smoothSeries = (arr, w) => {
+      if (!arr || !arr.length || w <= 1) return arr;
+      const half = Math.floor(w/2);
+      return arr.map((p, i) => {
+        const s = Math.max(0, i - half);
+        const e = Math.min(arr.length - 1, i + half);
+        let sum = 0, count = 0;
+        for (let j = s; j <= e; j++) {
+          const v = arr[j].y;
+          if (typeof v === 'number' && !Number.isNaN(v)) { sum += v; count++; }
+        }
+        return { x: p.x, y: count ? sum / count : p.y };
+      });
+    };
+
+      let data1Pts = computeFirstDerivative(rows1);
+      let data2Pts = computeFirstDerivative(rows2);
+      const resolveWindow = (arr) => {
+        if (smoothWin === -1) {
+          const target = Math.max(5, Math.floor(arr.length * 0.10));
+          return (target % 2 === 0) ? target + 1 : target;
+        }
+        return smoothWin;
+      };
+      const w1 = resolveWindow(data1Pts);
+      const w2 = resolveWindow(data2Pts);
+      if (w1 > 1) data1Pts = smoothSeries(data1Pts, w1);
+      if (w2 > 1) data2Pts = smoothSeries(data2Pts, w2);
+
+    const datasets = [];
+    const peersCheckbox = document.getElementById('peers');
+    if (peersCheckbox && peersCheckbox.checked && song1 && meta) {
+      const song1Release = meta[song1];
+      if (song1Release) {
+        const peers = Object.keys(meta).filter(s => meta[s] === song1Release && s !== song1);
+        peers.forEach(p => {
+          const rowsP = (data[p] || []).filter(r => r.date && typeof r.pct === 'number');
+          let pts = computeFirstDerivative(rowsP);
+          const wPeer = (smoothWin === -1) ? resolveWindow(pts) : smoothWin;
+          if (wPeer > 1) pts = smoothSeries(pts, wPeer);
+          datasets.push({ label: p, data: pts, fill: false, borderColor: 'rgba(203,213,225,0.35)', backgroundColor: 'rgba(203,213,225,0.35)', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
+        });
+      }
+    }
+
+    if (song1) datasets.push({ label: `${song1} — 1st deriv`, data: data1Pts, fill: false, borderColor: '#60a5fa', backgroundColor: '#60a5fa', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
+    if (song2) datasets.push({ label: `${song2} — 1st deriv`, data: data2Pts, fill: false, borderColor: '#34d399', backgroundColor: '#34d399', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
+
+    if (!song1 && !song2) {
+      chart = new Chart(ctx, {
+        type: 'line', data: { datasets: [] }, options: { responsive: true, maintainAspectRatio: false, scales: { x: { type: 'time', time: { unit: 'year' }, min: globalDateMin || undefined, max: globalDateMax || undefined, grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', maxTicksLimit: 12 } }, y: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1' } } }, plugins: { legend: { display: false } } } });
+      els.meta.innerHTML = '';
+      return;
+    }
+
+    chart = new Chart(ctx, {
+      type: 'line', data: { datasets }, options: { responsive: true, maintainAspectRatio: false, scales: { x: { type: 'time', time: { unit: 'year' }, min: globalDateMin || undefined, max: globalDateMax || undefined, grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', maxTicksLimit: 12 } }, y: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1' } } }, plugins: { legend: { labels: { color: '#e5e7eb' } }, tooltip: { callbacks: { title: (items) => items && items.length ? items[0].label : '', label: (context) => { const val = (context.parsed && typeof context.parsed.y === 'number') ? context.parsed.y.toFixed(4) : '—'; return `${context.dataset.label}: ${val} pct/day`; } } } } }
+    });
+
+    // Meta summary for first derivative: mean value (trend)
+    const meanVal = (arr) => {
+      const vals = arr.map(p=>p.y).filter(v=>v!==null && v!==undefined);
+      if (!vals.length) return '—';
+      const mean = vals.reduce((a,b)=>a+b,0)/vals.length;
+      return mean.toFixed(4);
+    };
+    let metaHtml = '';
+    if (song1) metaHtml += `<span class=\"badge\">Song A</span> ${song1} &nbsp; <span class=\"badge\">Mean 1st deriv</span> ${meanVal(data1Pts)} pct/day`;
+    if (song2) metaHtml += ` &nbsp; <span class=\"badge\">Song B</span> ${song2} &nbsp; <span class=\"badge\">Mean 1st deriv</span> ${meanVal(data2Pts)} pct/day`;
+    els.meta.innerHTML = metaHtml;
+  } else {
+    // Default percentage line chart (existing behavior)
+    // Build point arrays (time series) and use a fixed time-scale x-axis
+    const dateSet = new Set();
+    rows1.forEach(r => dateSet.add(r.date));
+    rows2.forEach(r => dateSet.add(r.date));
+    const unionDates = Array.from(dateSet).sort(); // used for meta only
+
+    const data1Pts = rows1.map(r => ({ x: r.date, y: (typeof r.pct === 'number' ? r.pct : null) }));
+    const data2Pts = rows2.map(r => ({ x: r.date, y: (typeof r.pct === 'number' ? r.pct : null) }));
+
+    const datasets = [];
+
+    // If peers checkbox is checked AND in pct mode, add peer lines
+    const peersCheckbox = document.getElementById('peers');
+    if (peersCheckbox && peersCheckbox.checked && song1 && meta) {
+      const song1Release = meta[song1];
+      if (song1Release) {
+        const peers = Object.keys(meta).filter(s => meta[s] === song1Release && s !== song1);
+        peers.forEach(p => {
+          const rowsP = (data[p] || []).filter(r => r.date && typeof r.pct === 'number');
+          const pts = rowsP.map(r => ({ x: r.date, y: r.pct }));
+          datasets.push({ label: p, data: pts, fill: false, borderColor: 'rgba(203,213,225,0.45)', backgroundColor: 'rgba(203,213,225,0.45)', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
+        });
+      }
+    }
+
+    if (song1) datasets.push({ label: song1, data: data1Pts, fill: false, borderColor: '#60a5fa', backgroundColor: '#60a5fa', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
+    if (song2) datasets.push({ label: song2, data: data2Pts, fill: false, borderColor: '#34d399', backgroundColor: '#34d399', tension: 0.15, pointRadius: 0, pointHoverRadius: 0, borderWidth: 2 });
+
+    // If no songs selected yet, render an empty chart with axes only
+    if (!song1 && !song2) {
+      chart = new Chart(ctx, {
+        type: 'line',
+        data: { datasets: [] },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: {
+              type: 'time',
+              time: { unit: 'year' },
+              min: globalDateMin || undefined,
+              max: globalDateMax || undefined,
+              grid: { color: 'rgba(148,163,184,.15)' },
+              ticks: { color: '#cbd5e1', maxTicksLimit: 12 }
+            },
+            y: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', callback: v => `${v}%` }, suggestedMin: 0, suggestedMax: 100 }
+          },
+          plugins: { legend: { display: false } }
+        }
+      });
+      els.meta.innerHTML = '';
+      return;
+    }
+
+    chart = new Chart(ctx, {
+      type: 'line',
+      data: { datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: {
+            type: 'time',
+            time: { unit: 'year' },
+            min: globalDateMin || undefined,
+            max: globalDateMax || undefined,
+            grid: { color: 'rgba(148,163,184,.15)' },
+            ticks: { color: '#cbd5e1', maxTicksLimit: 12 }
+          },
+          y: { grid: { color: 'rgba(148,163,184,.15)' }, ticks: { color: '#cbd5e1', callback: v => `${v}%` }, suggestedMin: 0, suggestedMax: 100 }
+        },
+        plugins: {
+          legend: { labels: { color: '#e5e7eb' } },
+          tooltip: {
+            callbacks: {
+              // Show dataset (song) name and value in tooltip
+              title: (items) => items && items.length ? items[0].label : '',
+              label: (context) => {
+                const val = (context.parsed && typeof context.parsed.y === 'number') ? context.parsed.y.toFixed(2) : '—';
+                return `${context.dataset.label}: ${val}%`;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    // Meta summary for both songs
+    const vals1 = data1Pts.map(p=>p.y).filter(v=>v!==null && v!==undefined);
+    const vals2 = data2Pts.map(p=>p.y).filter(v=>v!==null && v!==undefined);
+    const avg1 = vals1.length ? (vals1.reduce((a,b)=>a+b,0)/vals1.length).toFixed(2) : '—';
+    const avg2 = vals2.length ? (vals2.reduce((a,b)=>a+b,0)/vals2.length).toFixed(2) : '—';
+    let metaHtml = '';
+    if (song1) metaHtml += `<span class=\"badge\">Song A</span> ${song1} &nbsp; <span class=\"badge\">Dates</span> ${unionDates.length} &nbsp; <span class=\"badge\">Avg %</span> ${avg1}%`;
+    if (song2) metaHtml += ` &nbsp; <span class=\"badge\">Song B</span> ${song2} &nbsp; <span class=\"badge\">Avg %</span> ${avg2}%`;
+    els.meta.innerHTML = metaHtml;
+  }
 
   // remove previous click handler if present to avoid duplicates
   if (canvasClickHandler && ctx && ctx.canvas) {
@@ -180,14 +531,6 @@ function renderChart(song, data) {
     chart.update('none');
   };
   ctx.canvas.addEventListener('click', canvasClickHandler);
-
-  // Meta summary for both songs
-  const avg1 = (data1.filter(v=>v!==null).length) ? (data1.filter(v=>v!==null).reduce((a,b)=>a+b,0)/data1.filter(v=>v!==null).length).toFixed(2) : '—';
-  const avg2 = (data2.filter(v=>v!==null).length) ? (data2.filter(v=>v!==null).reduce((a,b)=>a+b,0)/data2.filter(v=>v!==null).length).toFixed(2) : '—';
-  let metaHtml = '';
-  if (song1) metaHtml += `<span class="badge">Song A</span> ${song1} &nbsp; <span class="badge">Dates</span> ${labels.length} &nbsp; <span class="badge">Avg %</span> ${avg1}%`;
-  if (song2) metaHtml += ` &nbsp; <span class="badge">Song B</span> ${song2} &nbsp; <span class="badge">Avg %</span> ${avg2}%`;
-  els.meta.innerHTML = metaHtml;
 }
 
 loadData();
