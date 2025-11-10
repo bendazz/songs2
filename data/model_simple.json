@@ -1,0 +1,39 @@
+{
+  "created_at": "2025-11-08T21:30:34.995548+00:00",
+  "features": [
+    "pct_played_prior",
+    "catalog_size_at_play_date",
+    "interaction_pct_x_catalog",
+    "pct_played_recent_180"
+  ],
+  "epochs": 30,
+  "batch_size": 1024,
+  "learning_rate": 0.01,
+  "seed": 42,
+  "model_type": "logreg",
+  "final_accuracy": 0.970328369268438,
+  "best_accuracy": 0.970328369268438,
+  "best_epoch": 1,
+  "weights": [
+    -0.18177504784691506,
+    -0.20981276368270252,
+    0.5132805093174795,
+    2.6732927703337346
+  ],
+  "bias": 0.6371481239015919,
+  "scaler": {
+    "mean": [
+      40.376000084987034,
+      140.96593436167652,
+      4911.261424524485,
+      35.81639513307593
+    ],
+    "scale": [
+      32.17449153813512,
+      60.82055925375556,
+      4287.859895560504,
+      39.47938828608772
+    ]
+  },
+  "mlp_layers": null
+}

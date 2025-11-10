@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Springsteen Plays — Viz</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="loading" class="loading-overlay" aria-live="polite" aria-busy="true">
+    <div class="loading-box">
+      <div class="spinner" aria-hidden="true"></div>
+      <div class="loading-text">Loading data…</div>
+      <div class="loading-sub">First load may take a few seconds.</div>
+    </div>
+  </div>
+  <div class="container">
+    <h1>Bruce Springsteen — Song Play Percentage Over Time</h1>
+    <p class="sub">Type a song title, select it, then see the % of prior plays by date.</p>
+
+    <div class="search-box">
+      <input id="search" type="text" placeholder="Search for a song… (e.g., Thunder Road)" autocomplete="off" />
+      <ul id="suggestions"></ul>
+    </div>
+    <div style="display:flex;align-items:center;gap:.75rem;margin-top:.5rem;">
+      <div class="search-box" style="flex:1; margin-top:0;">
+        <input id="search2" type="text" placeholder="Compare with another song (optional)" autocomplete="off" />
+        <ul id="suggestions2"></ul>
+      </div>
+      <label style="display:flex;align-items:center;gap:.4rem;color:#cbd5e1;font-size:.9rem;">
+        <input id="peers" type="checkbox" style="transform:scale(1.05)" />
+        <span>Plot peers (same release date for Song A)</span>
+      </label>
+    </div>
+
+    <div class="chart-wrap">
+      <canvas id="chart"></canvas>
+    </div>
+
+    <div id="meta" class="meta"></div>
+
+    <div class="race-wrap">
+      <h2>Top 20 by % Played — Racing Bars</h2>
+      <p class="sub">Animated ranking over dates using pct_played_prior. Press play to watch songs move up and down over time.</p>
+      <div class="race-controls">
+        <button id="race-play" class="btn">Play</button>
+        <button id="race-pause" class="btn" disabled>Pause</button>
+        <button id="race-reset" class="btn" disabled>Reset</button>
+        <label class="race-speed">Speed
+          <select id="race-speed">
+            <option value="600">0.5×</option>
+            <option value="300" selected>1×</option>
+            <option value="150">2×</option>
+            <option value="75">4×</option>
+          </select>
+        </label>
+        <input id="race-slider" class="race-slider" type="range" min="0" max="0" value="0" disabled aria-label="Jump to date" />
+        <span class="race-date" id="race-date">—</span>
+      </div>
+      <div id="race-chart" class="race-chart" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/fuse.js@7.0.0"></script>
+  <script src="script.js"></script>
+</body>
+</html>
